@@ -1,0 +1,19 @@
+# Ignore database spreadsheet
+.env
+/backend/data/*.xlsx
+
+# Ignore dependencies
+/backend/node_modules/
+/frontend/node_modules/
+
+# Ignore build
+/backend/dist/
+/frontend/dist/
+
+# Ignore internal documentation
+/AGENT.MD
+/PRD.MD
+
+# Ignore editor settings
+.vscode/
+
