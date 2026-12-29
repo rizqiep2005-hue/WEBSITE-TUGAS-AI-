@@ -1,8 +1,13 @@
-import ExcelJS from 'exceljs';
-import fs from 'fs';
-import path from 'path';
+import { google } from 'googleapis';
 import { env } from './env';
 import type { DatabaseSchema, SheetName } from './types';
+
+const auth = new google.auth.JWT({
+  email: env.googleClientEmail,
+  key: env.googlePrivateKey,
+  scopes: ['https://www.googleapis.com/auth/spreadsheets'],
+});
+const sheets = google.sheets({ version: 'v4', auth });
 
 type ColumnDef = { key: string; header: string; width: number; isNumber?: boolean };
 
@@ -105,121 +110,63 @@ function normalizeCellValue(val: unknown, isNumber?: boolean): string | number {
 }
 
 class SpreadsheetDatabase {
-  private readonly filePath: string;
   private cache: DatabaseSchema | null = null;
   private queue: Promise<unknown> = Promise.resolve();
 
-  constructor(filePath: string) {
-    this.filePath = filePath;
-  }
-
   async init(): Promise<void> {
-    const dir = path.dirname(this.filePath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-
-    if (!fs.existsSync(this.filePath)) {
-      this.cache = emptySchema();
-      await this.persist(this.cache);
-      return;
-    }
-
-    this.cache = await this.loadFromDisk();
-    // Ensure any missing sheet is saved back cleanly
-    await this.persist(this.cache);
+    this.cache = await this.loadFromSheets();
   }
 
-  private async loadFromDisk(): Promise<DatabaseSchema> {
-    const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.readFile(this.filePath);
-
+  private async loadFromSheets(): Promise<DatabaseSchema> {
+    const res = await sheets.spreadsheets.values.batchGet({
+      spreadsheetId: env.googleSheetId,
+      ranges: SHEET_NAMES,
+      valueRenderOption: 'UNFORMATTED_VALUE',
+    });
     const data = emptySchema();
 
-    for (const sheetName of SHEET_NAMES) {
-      const sheet = workbook.getWorksheet(sheetName);
-      if (!sheet) continue;
-
-      const columns = SHEET_COLUMNS[sheetName];
-      const headerRow = sheet.getRow(1);
-      const headerIndex = new Map<string, number>();
-
-      headerRow.eachCell((cell, colNum) => {
-        const key = String(cell.value ?? '').trim();
-        if (key) headerIndex.set(key, colNum);
-      });
-
-      const rows: Record<string, string | number>[] = [];
-
-      sheet.eachRow((row, rowNumber) => {
-        if (rowNumber === 1) return;
-
-        const record: Record<string, string | number> = {};
-        let hasContent = false;
-
-        for (const col of columns) {
-          const colNum = headerIndex.get(col.key);
-          const rawVal = colNum ? row.getCell(colNum).value : undefined;
-          const val = normalizeCellValue(rawVal, col.isNumber);
-          record[col.key] = val;
-          if (rawVal !== null && rawVal !== undefined && String(rawVal) !== '') {
-            hasContent = true;
-          }
-        }
-
-        if (hasContent) {
-          rows.push(record);
-        }
-      });
-
-      (data[sheetName] as unknown[]) = rows;
-    }
-
+    SHEET_NAMES.forEach((name, i) => {
+      const [header = [], ...rows] = res.data.valueRanges?.[i]?.values ?? [];
+      (data[name] as unknown[]) = rows
+        .filter((row) => row.some((v) => v !== ''))
+        .map((row) =>
+          Object.fromEntries(
+            SHEET_COLUMNS[name].map((col) => [
+              col.key,
+              normalizeCellValue(row[header.indexOf(col.key)], col.isNumber),
+            ])
+          )
+        );
+    });
     return data;
   }
 
   private async persist(data: DatabaseSchema): Promise<void> {
-    const workbook = new ExcelJS.Workbook();
-    workbook.creator = 'BudgetIn';
-    workbook.created = new Date();
-    workbook.modified = new Date();
-
-    for (const sheetName of SHEET_NAMES) {
-      const sheet = workbook.addWorksheet(sheetName);
-      const columns = SHEET_COLUMNS[sheetName];
-
-      sheet.columns = columns.map((c) => ({
-        header: c.header,
-        key: c.key,
-        width: c.width,
-      }));
-
-      // Style header row cleanly for readability when opened in Excel / Google Sheets
-      const headerRow = sheet.getRow(1);
-      headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-      headerRow.fill = {
-        type: 'pattern',
-        pattern: 'solid',
-        fgColor: { argb: 'FF0F766E' },
+    const tables = SHEET_NAMES.map((name) => {
+      const columns = SHEET_COLUMNS[name];
+      const records = data[name] as unknown as Record<string, string | number>[];
+      return {
+        name,
+        values: [
+          columns.map((c) => c.header),
+          ...records.map((r) => columns.map((c) => normalizeCellValue(r[c.key], c.isNumber))),
+        ],
       };
-      headerRow.alignment = { vertical: 'middle', horizontal: 'left' };
-      headerRow.height = 24;
+    });
 
-      const records = data[sheetName] as unknown as Record<string, string | number>[];
-      for (const record of records) {
-        const cleanRow: Record<string, string | number> = {};
-        for (const col of columns) {
-          cleanRow[col.key] = normalizeCellValue(record[col.key], col.isNumber);
-        }
-        sheet.addRow(cleanRow);
-      }
+    await sheets.spreadsheets.values.batchUpdate({
+      spreadsheetId: env.googleSheetId,
+      requestBody: {
+        valueInputOption: 'RAW',
+        data: tables.map((t) => ({ range: `${t.name}!A1`, values: t.values })),
+      },
+    });
 
-      sheet.views = [{ state: 'frozen', ySplit: 1 }];
-    }
-
-    const tempPath = `${this.filePath}.tmp`;
-    await workbook.xlsx.writeFile(tempPath);
-    fs.renameSync(tempPath, this.filePath);
+    // hapus sisa baris lama (misalnya setelah ada data dihapus)
+    await sheets.spreadsheets.values.batchClear({
+      spreadsheetId: env.googleSheetId,
+      requestBody: { ranges: tables.map((t) => `${t.name}!A${t.values.length + 1}:Z`) },
+    });
   }
 
   private ensureCache(): DatabaseSchema {
@@ -233,14 +180,7 @@ class SpreadsheetDatabase {
     return this.ensureCache();
   }
 
-  async mutate<T>(fn: (db: DatabaseSchema) => T | Promise<T>): Promise<T> {
-    const run = async (): Promise<T> => {
-      const db = this.ensureCache();
-      const result = await fn(db);
-      await this.persist(db);
-      return result;
-    };
-
+  private enqueue<T>(run: () => Promise<T>): Promise<T> {
     const next = this.queue.then(run, run);
     this.queue = next.then(
       () => undefined,
@@ -249,9 +189,23 @@ class SpreadsheetDatabase {
     return next;
   }
 
+  refresh(): Promise<void> {
+    return this.enqueue(() => this.init());
+  }
+
+  mutate<T>(fn: (db: DatabaseSchema) => T | Promise<T>): Promise<T> {
+    return this.enqueue(async () => {
+      await this.init(); // ambil data terbaru dulu
+      const db = this.ensureCache();
+      const result = await fn(db);
+      await this.persist(db);
+      return result;
+    });
+  }
+
   getFilePath(): string {
-    return this.filePath;
+    return `https://docs.google.com/spreadsheets/d/${env.googleSheetId}`;
   }
 }
 
-export const db = new SpreadsheetDatabase(env.spreadsheetPath);
+export const db = new SpreadsheetDatabase();

@@ -24,8 +24,17 @@ app.get('/api/health', (_req, res) => {
   res.json({
     status: 'ok',
     app: 'BudgetIn API',
-    database: 'spreadsheet (.xlsx)',
+    database: 'google sheets',
   });
+});
+
+app.use('/api', async (_req, _res, next) => {
+  try {
+    await db.refresh();
+    next();
+  } catch (err) {
+    next(err);
+  }
 });
 
 app.use('/api/auth', authRoutes);

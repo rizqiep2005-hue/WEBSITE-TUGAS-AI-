@@ -14,9 +14,9 @@ Aplikasi web tracking keuangan pribadi (**BudgetIn**) dengan database **Spreadsh
 - `frontend/`: React.js + TypeScript + Tailwind CSS (`src/component`, `src/pages`, `src/routes`, `src/middleware`, `src/controllers`, `src/app.tsx`, `src/index.css`, `src/main.tsx`)
 - `backend/`: Node.js + Express.js + TypeScript (`src/config`, `src/controllers`, `src/routes`, `src/middleware`, `src/app.ts`)
 
-## Database Spreadsheet (`.xlsx`)
-Database otomatis dibuat saat backend pertama kali dijalankan di:
-`backend/data/budgetin_database.xlsx`
+## Database Spreadsheet (`google sheet`)
+Database menggunakan google sheet API
+
 
 Sheet/tab yang dibuat otomatis sesuai ERD:
 1. `users`
