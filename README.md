@@ -1,6 +1,6 @@
 # BudgetIn
 
-Aplikasi web tracking keuangan pribadi (**BudgetIn**) dengan database **Spreadsheet (`.xlsx`)**, sesuai spesifikasi di `AGENT.MD` dan `PRD.MD`.
+Aplikasi web tracking keuangan pribadi vibe coding (**BudgetIn**) dengan database **Google Api**, sesuai spesifikasi di `AGENT.MD` dan `PRD.MD` menggunakan Antigravity dengan model Helium dan deployment menggunakn Vercel
 
 ## Fitur Utama
 - **Autentikasi & Profil**: Register, Login, Logout, Edit Nama Profil, dan Ganti Password (hash menggunakan `crypto.scrypt` + per-user random `salt`, session tersimpan di sheet `sessions` berlaku 7 hari).
